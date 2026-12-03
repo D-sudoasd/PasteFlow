@@ -716,3 +716,41 @@ def test_app_paste_clipboard_and_missing_clipboard(exporter_app):
     app.paste_clipboard()
     assert app.rows == [["A", "B"], ["1", "2"]]
     assert app.status_var.get() == "剪贴板里没有可读取的文本"
+
+
+def test_app_chart_box_zoom_rejects_degenerate_range_and_guards_zero_span(
+    exporter_app, monkeypatch
+):
+    app = exporter_app
+    _load_preview_text(app, "X\tY\n0\t10\n5\t20\n")
+    original_range = app.chart_view_range
+    assert original_range == (0.0, 5.0, 10.0, 20.0)
+
+    # Zero-span X returned from canvas-to-data must not overwrite chart_view_range.
+    monkeypatch.setattr(
+        app,
+        "_chart_canvas_to_data",
+        lambda _x, y: (2.5, 10.0 if y < 100 else 20.0),
+    )
+    app.chart_drag_start = (60, 20)
+    event = type("Event", (), {"x": 160, "y": 140})()
+    assert app._on_chart_drag_end(event) == "break"
+    assert app.chart_view_range == original_range
+
+    # Non-finite coordinates must also be ignored safely.
+    monkeypatch.setattr(
+        app,
+        "_chart_canvas_to_data",
+        lambda _x, _y: (float("nan"), 15.0),
+    )
+    app.chart_drag_start = (60, 20)
+    assert app._on_chart_drag_end(event) == "break"
+    assert app.chart_view_range == original_range
+
+    # Direct zero-span guard in _chart_data_to_canvas must not raise ZeroDivisionError.
+    app.chart_view_range = (2.5, 2.5, 10.0, 10.0)
+    x_px, y_px = app._chart_data_to_canvas(2.5, 10.0)
+    left, top, right, bottom = app._chart_plot_bounds()
+    assert x_px == (left + right) / 2
+    assert y_px == (top + bottom) / 2
+    app._draw_chart()

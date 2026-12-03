@@ -976,9 +976,6 @@ class CsvPasteExporterApp:
         self._render_table(self.rows, reset_chart_selection=True)
         self._update_status()
 
-    def export_csv(self) -> None:
-        self.export_table()
-
     def export_table(self) -> None:
         if self.text_dirty:
             self.refresh_preview()
@@ -1316,8 +1313,9 @@ class CsvPasteExporterApp:
                 fill="#555555",
             )
 
+        bounds = (left, top, right, bottom)
         visible_points = [
-            self._chart_data_to_canvas(x_value, y_value)
+            self._chart_data_to_canvas(x_value, y_value, bounds=bounds)
             for x_value, y_value in self.chart_points
             if x_min <= x_value <= x_max and y_min <= y_value <= y_max
         ]
@@ -1348,14 +1346,29 @@ class CsvPasteExporterApp:
     def _format_axis_label(self, value: float) -> str:
         return f"{value:.4g}"
 
-    def _chart_data_to_canvas(self, x_value: float, y_value: float) -> tuple[float, float]:
+    def _chart_data_to_canvas(
+        self,
+        x_value: float,
+        y_value: float,
+        bounds: tuple[int, int, int, int] | None = None,
+    ) -> tuple[float, float]:
         if self.chart_view_range is None:
             return 0.0, 0.0
 
-        left, top, right, bottom = self._chart_plot_bounds()
+        left, top, right, bottom = (
+            self._chart_plot_bounds() if bounds is None else bounds
+        )
         x_min, x_max, y_min, y_max = self.chart_view_range
-        x = left + (x_value - x_min) / (x_max - x_min) * (right - left)
-        y = top + (y_max - y_value) / (y_max - y_min) * (bottom - top)
+        x_span = x_max - x_min
+        y_span = y_max - y_min
+        if x_span <= 0 or not math.isfinite(x_span):
+            x = (left + right) / 2
+        else:
+            x = left + (x_value - x_min) / x_span * (right - left)
+        if y_span <= 0 or not math.isfinite(y_span):
+            y = (top + bottom) / 2
+        else:
+            y = top + (y_max - y_value) / y_span * (bottom - top)
         return x, y
 
     def _chart_canvas_to_data(self, x: int, y: int) -> tuple[float, float]:
@@ -1454,11 +1467,24 @@ class CsvPasteExporterApp:
 
         x1, y1 = self._chart_canvas_to_data(start_x, start_y)
         x2, y2 = self._chart_canvas_to_data(end_x, end_y)
+        new_x_min, new_x_max = min(x1, x2), max(x1, x2)
+        new_y_min, new_y_max = min(y1, y2), max(y1, y2)
+        if (
+            not all(
+                math.isfinite(value)
+                for value in (new_x_min, new_x_max, new_y_min, new_y_max)
+            )
+            or new_x_min >= new_x_max
+            or new_y_min >= new_y_max
+        ):
+            self._draw_chart()
+            return "break"
+
         self.chart_view_range = (
-            min(x1, x2),
-            max(x1, x2),
-            min(y1, y2),
-            max(y1, y2),
+            new_x_min,
+            new_x_max,
+            new_y_min,
+            new_y_max,
         )
         self._draw_chart()
         return "break"
@@ -1602,7 +1628,7 @@ class CsvPasteExporterApp:
 
 def main() -> None:
     root = tk.Tk()
-    app = CsvPasteExporterApp(root)
+    CsvPasteExporterApp(root)
     root.mainloop()
 
 
